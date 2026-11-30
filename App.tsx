@@ -1,11 +1,19 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowLeft, ArrowRight, AudioLines, Check, CircleHelp, Crown, Eye, Flame, Heart, Plus, RotateCcw, SkipForward, Sparkles, Users, Volume2, VolumeX, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, AudioLines, Check, CircleHelp, Copy, Crown, Eye, Flame, Heart, Music, Orbit, Plus, RotateCcw, SkipForward, Sparkles, Users, Volume2, VolumeX, X } from 'lucide-react'
 import { questions, type Question } from './questions'
+import { AmbientMusic } from './ambient'
+import { Atmosphere, burst } from './Effects'
 
 type Mode = 'group' | 'solo'
 type Screen = 'home' | 'game' | 'complete'
 const STORAGE_KEY = 'deep-settings'
+const ACCENTS: Record<string, string> = {
+  'Self-discovery': '#d4a5fa', 'Childhood & the past': '#f2c98a', 'Love & attachment': '#ff9fc3',
+  'Emotional depth': '#8fb8ff', 'Fear & vulnerability': '#ff8f8f', 'Human connection': '#8fe3c8',
+  'Meaning & existence': '#f5e08a', 'Moral dilemmas': '#b9a3ff', 'Regret & forgiveness': '#ffb48a',
+  'The unknown': '#7fd6ff', 'Courage & change': '#9fe28a',
+}
 const TOTAL = questions.length
 const CHAPTERS = new Set(questions.map(q => q.category)).size
 
@@ -20,7 +28,7 @@ function shuffled<T,>(items: T[]): T[] {
 
 function App() {
   const saved = useMemo(() => {
-    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') as { names?: string[]; mode?: Mode; sound?: boolean } }
+    try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') as { names?: string[]; mode?: Mode; sound?: boolean; effects?: boolean } }
     catch { return {} }
   }, [])
   const [mode, setMode] = useState<Mode>(saved.mode || 'group')
@@ -33,13 +41,46 @@ function App() {
   const [showRules, setShowRules] = useState(false)
   const [error, setError] = useState('')
   const [sessionId, setSessionId] = useState(0)
+  const [effects, setEffects] = useState(saved.effects ?? true)
+  const [music, setMusic] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const musicRef = useRef<AmbientMusic | null>(null)
 
   const current = deck[position]
   const progress = deck.length ? ((position + 1) / deck.length) * 100 : 0
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ names, mode, sound }))
-  }, [names, mode, sound])
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ names, mode, sound, effects }))
+  }, [names, mode, sound, effects])
+
+  useEffect(() => {
+    if (!musicRef.current) musicRef.current = new AmbientMusic()
+    if (music) musicRef.current.start()
+    else musicRef.current.stop()
+  }, [music])
+
+  useEffect(() => () => musicRef.current?.stop(), [])
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return
+      if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
+      if (event.key === 'm' || event.key === 'M') setMusic(v => !v)
+      if (screen === 'game' && (event.key === 'ArrowRight' || event.key === 'ArrowDown')) { event.preventDefault(); nextQuestion() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  async function copyQuestion() {
+    if (!current) return
+    try {
+      await navigator.clipboard.writeText(current.text)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    } catch { /* Clipboard access is optional. */ }
+  }
 
   function playTone(frequency = 440, duration = 0.16) {
     if (!sound) return
@@ -80,11 +121,12 @@ function App() {
     setCurrentPlayer(mode === 'group' ? choosePlayer(cleaned, null) : null)
     setSessionId(v => v + 1)
     setScreen('game')
+    burst()
     playTone(520, 0.22)
   }
 
   function nextQuestion() {
-    if (position >= deck.length - 1) { setScreen('complete'); playTone(660, 0.4); return }
+    if (position >= deck.length - 1) { setScreen('complete'); burst(); playTone(660, 0.4); return }
     const cleaned = names.map(n => n.trim()).filter(Boolean)
     const nextPlayer = mode === 'group' ? choosePlayer(cleaned, currentPlayer) : null
     setCurrentPlayer(nextPlayer)
@@ -108,12 +150,15 @@ function App() {
   return (
     <main className="app-shell">
       <div className="ambient ambient-one" /><div className="ambient ambient-two" />
+      <Atmosphere enabled={effects} />
       <header className="topbar">
         <button className="brand" onClick={resetHome} aria-label="Return to home">
           <span className="brand-mark"><Sparkles size={17} /></span>
           <span><b>DEEP</b><small>A JOURNEY BEYOND WORDS</small></span>
         </button>
         <div className="top-actions">
+          <button className={`icon-button toggle ${effects ? 'on' : ''}`} onClick={() => setEffects(v => !v)} aria-pressed={effects} aria-label={effects ? 'Turn visual effects off' : 'Turn visual effects on'} title="Visual effects"><Orbit size={17}/></button>
+          <button className={`icon-button toggle ${music ? 'on' : ''}`} onClick={() => setMusic(v => !v)} aria-pressed={music} aria-label={music ? 'Turn ambient music off' : 'Turn ambient music on'} title="Ambient music (M)"><Music size={17}/></button>
           <button className="icon-button" onClick={() => setSound(v => !v)} aria-label={sound ? 'Mute sound' : 'Enable sound'}>{sound ? <Volume2 size={17}/> : <VolumeX size={17}/>}</button>
           <button className="icon-button" onClick={() => setShowRules(true)} aria-label="How to play"><CircleHelp size={17}/></button>
         </div>
@@ -162,11 +207,12 @@ function App() {
           <div className="progress-track"><motion.div className="progress-fill" animate={{ width: `${progress}%` }} /></div>
           <div className="progress-meta"><span>{(deck.length - position).toLocaleString('en-US')} questions in this session</span><span>{mode === 'group' ? 'GROUP MODE' : 'FREE-FOR-ALL'}</span></div>
           <AnimatePresence mode="wait">
-            <motion.article key={current.id} className="question-card" initial={{ opacity: 0, y: 24, scale: .97, filter: 'blur(5px)' }} animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -12 }} transition={{ duration: .48, ease: 'easeOut' }}>
+            <motion.article key={current.id} className="question-card" style={{ '--accent': ACCENTS[current.category] || '#d4a5fa' } as CSSProperties} initial={{ opacity: 0, y: 24, scale: .97, filter: 'blur(5px)' }} animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -12 }} transition={{ duration: .48, ease: 'easeOut' }}>
               <div className="question-glow"/>
               <span className="category-tag">{current.category}</span>
               <div className="question-decoration">“</div>
-              <h1>{current.text}</h1>
+              <button className="copy-button" onClick={copyQuestion} aria-label="Copy question">{copied ? <Check size={14}/> : <Copy size={14}/>}</button>
+              <h1 aria-label={current.text}>{current.text.split(' ').map((word, i) => <motion.span key={`${current.id}-${i}`} aria-hidden="true" className="word" initial={{ opacity: 0, y: 12, filter: 'blur(7px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} transition={{ delay: 0.3 + i * 0.055, duration: 0.55, ease: 'easeOut' }}>{word}</motion.span>)}</h1>
               <span className="question-number">QUESTION {String(current.id).padStart(4, '0')}</span>
             </motion.article>
           </AnimatePresence>
@@ -178,6 +224,7 @@ function App() {
           <div className="answer-note"><AudioLines size={17}/><div><b>Take your time.</b><span>There is no timer and no perfect answer. You can always skip.</span></div></div>
           <div className="game-controls"><button className="skip-button" onClick={nextQuestion}><SkipForward size={16}/> Skip</button><button className="next-button" onClick={nextQuestion}>{position === deck.length - 1 ? 'Complete journey' : 'Next question'} <ArrowRight size={16}/></button></div>
           <p className="game-mantra">LISTEN WITHOUT JUDGING. ANSWER WITHOUT PRETENDING.</p>
+          <p className="kbd-hint">→ NEXT QUESTION  ·  M MUSIC</p>
         </motion.section>}
 
         {screen === 'complete' && <motion.section key="complete" className="complete-screen" initial={{ opacity: 0, scale: .97 }} animate={{ opacity: 1, scale: 1 }}>
